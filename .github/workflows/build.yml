@@ -87,4 +87,8 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         shell: bash
         run: |
-          gh release create "$RELEASE_TAG" artifacts/* --verify-tag --title "Local Video Downloader $RELEASE_TAG" --generate-notes
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; keeping the published binaries unchanged."
+          else
+            gh release create "$RELEASE_TAG" artifacts/* --verify-tag --title "Local Video Downloader $RELEASE_TAG" --generate-notes
+          fi
