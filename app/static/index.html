@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>影音下載器 · Local Video Downloader</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="影音下載器首頁"><span class="brand-icon" aria-hidden="true">↓</span><span>影音下載器<small>LOCAL VIDEO DOWNLOADER</small></span></a>
+    <div class="top-actions"><span id="connection" class="connection">正在連接…</span><button id="theme" class="quiet" aria-label="切換深淺色外觀">◐</button><button id="settings-open" class="quiet">設定</button><button id="about-open" class="quiet">關於</button><button id="quit" class="quiet">離開</button></div>
+  </header>
+  <main>
+    <div class="page-title"><div><p class="eyebrow">YOUR PERSONAL COLLECTION</p><h1>下載中心</h1><p class="subtitle">貼上網址或匯入 TXT，影片與音訊直接存到你的電腦。</p></div><button id="open-folder" class="secondary">開啟下載資料夾 <span aria-hidden="true">↗</span></button></div>
+    <section id="setup" class="setup" aria-labelledby="setup-title" hidden>
+      <div><h2 id="setup-title">準備下載元件</h2><p>首次使用需下載 yt-dlp、FFmpeg / FFprobe 與 Deno。檔案直接來自各專案的發佈頁。</p><div class="source-links"><a href="https://github.com/yt-dlp/yt-dlp" target="_blank" rel="noreferrer">yt-dlp ↗</a><a href="https://github.com/BtbN/FFmpeg-Builds" target="_blank" rel="noreferrer">FFmpeg · BtbN ↗</a><a href="https://github.com/denoland/deno" target="_blank" rel="noreferrer">Deno ↗</a></div><p id="tool-message" class="secondary-text" aria-live="polite"></p><progress id="tool-progress" max="100" value="0" aria-label="元件下載進度" hidden></progress></div><button id="install-tools" class="primary">安裝下載元件</button>
+    </section>
+    <div class="workspace">
+      <section class="composer panel" id="dropzone" aria-labelledby="new-title">
+        <div class="section-heading"><h2 id="new-title">新增下載</h2><span class="step">01</span></div>
+        <label for="urls">影片網址<span class="label-hint">每行一個，最多 200 個</span></label>
+        <textarea id="urls" rows="6" placeholder="貼上 YouTube、X 或其他支援的網址…" spellcheck="false"></textarea>
+        <div class="import-line"><button id="import-txt" class="text-button">＋ 匯入 TXT 清單</button><span class="secondary-text">也可以直接拖入</span><input id="txt-file" type="file" accept=".txt,text/plain" hidden></div>
+        <div class="option-grid"><label for="format">下載內容<select id="format"><option value="video">影片</option><option value="mp3">純音訊 · MP3</option><option value="m4a">純音訊 · M4A</option></select></label><label for="quality">畫質上限<select id="quality"><option value="best">最高畫質</option><option value="1080">1080p</option><option value="720">720p</option></select></label></div>
+        <div class="check-list"><label class="check"><input id="playlist" type="checkbox"><span>下載完整播放清單</span></label><label class="check"><input id="skip-existing" type="checkbox" checked><span>略過已有下載紀錄的影片</span></label></div>
+        <button id="add" class="primary add-button">加入下載佇列 <span aria-hidden="true">↓</span></button>
+        <div class="output-label"><span aria-hidden="true">↳</span><span id="output-path">正在讀取儲存位置…</span></div>
+      </section>
+      <section class="queue-section" aria-labelledby="queue-title">
+        <div class="section-heading queue-heading"><div><h2 id="queue-title">下載佇列 <span id="job-count" class="count">0</span></h2><p id="queue-summary" class="secondary-text">準備好開始新的收藏。</p></div><button id="clear-history" class="text-button">清除紀錄</button></div>
+        <div class="filters" role="group" aria-label="依下載狀態篩選"><button data-filter="all" aria-pressed="true">全部</button><button data-filter="active" aria-pressed="false">進行中</button><button data-filter="completed" aria-pressed="false">已完成</button><button data-filter="failed" aria-pressed="false">待處理</button></div>
+        <div id="jobs" class="jobs"></div>
+        <div id="empty" class="empty"><div class="empty-icon" aria-hidden="true">↓</div><h3>從第一個網址開始</h3><p>新增的下載會出現在這裡。<br>完成、取消或失敗的項目都會保留紀錄。</p></div>
+      </section>
+    </div>
+    <footer><span>只在這台電腦執行</span><span>下載由 yt-dlp 提供 · <span id="version">v0.1.0</span></span></footer>
+  </main>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="dialog-title"><h2 id="settings-title">下載設定</h2><button class="quiet close-dialog" aria-label="關閉設定">✕</button></div>
+    <label for="setting-output">儲存資料夾</label><div class="path-field"><input id="setting-output" type="text" spellcheck="false"><button id="browse-folder" class="secondary">選擇</button></div>
+    <div class="option-grid"><label for="setting-concurrent">同時下載影片數<select id="setting-concurrent"><option value="1">1 支</option><option value="2">2 支</option><option value="3">3 支</option></select></label><label for="setting-fragments">每支影片分段連線<select id="setting-fragments"><option value="1">1 條</option><option value="2">2 條</option><option value="3">3 條</option><option value="4">4 條</option></select></label></div>
+    <p class="helper">分段連線只適用支援的串流；連線數越多不一定越快。新設定套用到之後加入的下載。</p>
+    <label for="setting-cookies">Cookies 檔案路徑 <span class="label-hint">選填</span></label><input id="setting-cookies" type="text" placeholder="需要登入時，指定 Netscape 格式的 cookies.txt" spellcheck="false"><p class="helper">只在本機讀取，並由 yt-dlp 傳給對應網站完成登入；不會傳到本專案或 GitHub。</p>
+    <div class="dialog-actions"><button class="secondary close-dialog">取消</button><button id="save-settings" class="primary">儲存設定</button></div>
+  </dialog>
+  <dialog id="about-dialog" aria-labelledby="about-title">
+    <div class="dialog-title"><h2 id="about-title">關於影音下載器</h2><button class="quiet close-dialog" aria-label="關閉關於">✕</button></div>
+    <p>這是獨立開發的 yt-dlp 操作介面，與 yt-dlp、FFmpeg、Deno 專案無官方隸屬或背書關係。</p>
+    <div id="tool-versions" class="tool-versions"></div>
+    <p class="helper">介面採 MIT 授權。第三方工具依各自授權提供，請參閱安裝目錄的 THIRD_PARTY_NOTICES.md。下載的內容需符合來源網站條款及適用權利。</p>
+    <button id="update-tools" class="secondary">從上游更新下載元件</button>
+  </dialog>
+</body>
+</html>

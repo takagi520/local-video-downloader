@@ -1,0 +1,9 @@
+Unmodified license texts for the CPython 3.14.3 Windows runtime dependencies.
+OpenSSL-3.0.18-LICENSE.txt: https://github.com/openssl/openssl/blob/openssl-3.0.18/LICENSE.txt
+OpenSSL-3.0.18-AUTHORS.txt: https://github.com/openssl/openssl/blob/openssl-3.0.18/AUTHORS.md
+libffi-3.4.4-LICENSE.txt: https://github.com/python/cpython-source-deps/blob/libffi-3.4.4/LICENSE
+bzip2-1.0.8-LICENSE.txt: https://github.com/python/cpython-source-deps/blob/bzip2-1.0.8/LICENSE
+xz-5.2.5-COPYING.txt: https://github.com/python/cpython-source-deps/blob/xz-5.2.5/COPYING
+zlib-ng-2.2.4-LICENSE.txt: https://github.com/python/cpython-source-deps/blob/zlib-ng-2.2.4/LICENSE.md
+zstd-1.5.7-LICENSE.txt: https://github.com/python/cpython-source-deps/blob/zstd-1.5.7/LICENSE
+mpdecimal-4.0.0-COPYRIGHT.txt: https://github.com/python/cpython-source-deps/blob/mpdecimal-4.0.0/COPYRIGHT.txt

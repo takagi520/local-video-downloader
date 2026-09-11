@@ -1,0 +1,196 @@
+"""Build the Windows application, portable ZIP, installer, and checksums.
+
+Run with a clean, official CPython 3.13/3.14 x64 build environment. This script
+never downloads or bundles yt-dlp, FFmpeg, Deno, cookies, or personal media.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.metadata
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import ssl
+import subprocess
+import sys
+import zipfile
+
+ROOT = Path(__file__).resolve().parent
+VERSION = "0.1.0"
+NAME = "LocalVideoDownloader"
+
+
+def checked_child(path: Path) -> Path:
+    resolved = path.resolve()
+    if not resolved.is_relative_to(ROOT) or resolved == ROOT:
+        raise RuntimeError(f"Build path must remain inside the project: {path}")
+    return resolved
+
+
+def run(command: list[str]) -> None:
+    print(subprocess.list2cmdline(command), flush=True)
+    subprocess.run(command, cwd=ROOT, check=True)
+
+
+def nsis_path(value: str | None) -> Path:
+    candidates: list[Path] = []
+    if value:
+        path = Path(value).expanduser()
+        candidates.extend([path, path / "makensis.exe", path / "Bin" / "makensis.exe"])
+    else:
+        found = shutil.which("makensis")
+        if found:
+            candidates.append(Path(found))
+        for variable in ("ProgramFiles(x86)", "ProgramFiles"):
+            if os.environ.get(variable):
+                candidates.append(Path(os.environ[variable]) / "NSIS" / "makensis.exe")
+    for candidate in candidates:
+        if candidate.is_file() and candidate.name.lower() == "makensis.exe":
+            return candidate.resolve()
+    raise RuntimeError("NSIS compiler not found. Use --nsis C:\\path\\to\\nsis or --skip-installer.")
+
+
+def collect_licenses(payload: Path) -> None:
+    destination = payload / "licenses"
+    destination.mkdir(parents=True, exist_ok=True)
+    bases = list(dict.fromkeys([Path(sys.base_prefix), Path(sys.prefix), Path(sys.executable).parent]))
+    python_license = next(
+        (base / name for base in bases for name in ("LICENSE.txt", "LICENSE") if (base / name).is_file()),
+        None,
+    )
+    if python_license is None:
+        raise RuntimeError("CPython LICENSE.txt is missing. Build using an official python.org installation.")
+    shutil.copy2(python_license, destination / "CPython-LICENSE.txt")
+    # The python.org Windows LICENSE.txt normally contains notices for bundled
+    # OpenSSL, zlib, libffi, bzip2, and other runtime dependencies.
+    notice_text = python_license.read_text(encoding="utf-8", errors="replace")
+    for source in (ROOT / "licenses").glob("*.txt"):
+        shutil.copy2(source, destination / source.name)
+        notice_text += source.name + source.read_text(encoding="utf-8", errors="replace")
+    for index, base in enumerate(bases):
+        for relative in ("DLLs", "libs", "licenses"):
+            folder = base / relative
+            if folder.is_dir():
+                for source in folder.iterdir():
+                    if source.is_file() and any(word in source.name.lower() for word in ("license", "notice", "copying")):
+                        target = destination / f"CPython-{index}-{relative}-{source.name}"
+                        shutil.copy2(source, target)
+                        notice_text += source.read_text(encoding="utf-8", errors="replace")
+    if "openssl" not in notice_text.lower():
+        raise RuntimeError("The bundled Python runtime needs OpenSSL notices; use python.org Windows LICENSE.txt.")
+    pyinstaller = importlib.metadata.distribution("pyinstaller")
+    for entry in pyinstaller.files or []:
+        if entry.name.lower() in {"copying.txt", "license", "license.txt", "notice", "notice.txt"}:
+            source = Path(pyinstaller.locate_file(entry))
+            if source.is_file():
+                shutil.copy2(source, destination / f"PyInstaller-{source.name}")
+    (destination / "BUILD-RUNTIME.json").write_text(
+        json.dumps({
+            "application": NAME, "version": VERSION,
+            "python": platform.python_version(), "architecture": platform.machine(),
+            "openssl": ssl.OPENSSL_VERSION, "pyinstaller": pyinstaller.version,
+            "python_modifications": "Unmodified CPython runtime, packaged with the application by PyInstaller.",
+        }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+    )
+
+
+def nsis_quote(value: str) -> str:
+    return value.replace("$", "$$").replace('"', '$\\"')
+
+
+def prepare_uninstall_manifest(payload: Path, target: Path) -> None:
+    # Delete only the exact shipped files. Never recursively remove the install
+    # directory: a user may have saved videos or other files there.
+    files = sorted(path for path in payload.rglob("*") if path.is_file())
+    directories = sorted(
+        (path for path in payload.rglob("*") if path.is_dir()),
+        key=lambda path: (len(path.parts), str(path)), reverse=True,
+    )
+    lines = ["; Generated by build.py; only shipped files are removed."]
+    for path in files:
+        name = nsis_quote(str(path.relative_to(payload)))
+        lines.append(f'  Delete "$INSTDIR\\{name}"')
+    for path in directories:
+        name = nsis_quote(str(path.relative_to(payload)))
+        lines.append(f'  RMDir "$INSTDIR\\{name}"')
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
+
+
+def verify_payload(payload: Path) -> list[Path]:
+    required = (payload / f"{NAME}.exe", payload / "_internal" / "app" / "static" / "index.html")
+    if not all(path.is_file() for path in required):
+        raise RuntimeError("The executable or web interface is missing from the built application.")
+    files = sorted(path for path in payload.rglob("*") if path.is_file())
+    forbidden_names = {"yt-dlp.exe", "ffmpeg.exe", "ffprobe.exe", "deno.exe", "link.txt", "links.txt", "state.json", "settings.json", "history.json"}
+    forbidden_extensions = {".mp4", ".mkv", ".webm", ".mp3", ".m4a", ".part", ".ytdl", ".pfx", ".p12", ".pem", ".key"}
+    for path in files:
+        if not path.resolve().is_relative_to(payload.resolve()):
+            raise RuntimeError(f"Payload points outside its directory: {path}")
+        name = path.name.lower()
+        if name in forbidden_names or re.fullmatch(r"cookies?.*\.txt", name) or path.suffix.lower() in forbidden_extensions:
+            raise RuntimeError(f"Private or external runtime file must not be shipped: {path.relative_to(payload)}")
+    return files
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--nsis", help="NSIS directory or full path to makensis.exe")
+    parser.add_argument("--skip-installer", action="store_true", help="Create only the portable ZIP and checksum file")
+    args = parser.parse_args()
+    if sys.platform != "win32" or sys.maxsize <= 2**32 or platform.machine().lower() not in {"amd64", "x86_64"}:
+        raise RuntimeError("Build on Windows with x64 CPython.")
+    if sys.version_info[:2] not in {(3, 13), (3, 14)}:
+        raise RuntimeError("Use supported CPython 3.13 or 3.14 for release builds.")
+    compiler = None if args.skip_installer else nsis_path(args.nsis)
+    dist = checked_child(ROOT / "dist")
+    work = checked_child(ROOT / "build")
+    dist.mkdir(exist_ok=True)
+    work.mkdir(exist_ok=True)
+    payload = checked_child(dist / NAME)
+    run([
+        sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed",
+        "--name", NAME, "--distpath", str(dist), "--workpath", str(work / "pyinstaller"),
+        "--specpath", str(work), "--add-data", f"{ROOT / 'app' / 'static'}:app/static",
+        str(ROOT / "main.py"),
+    ])
+    for filename in ("LICENSE", "README.md", "THIRD_PARTY_NOTICES.md"):
+        shutil.copy2(ROOT / filename, payload / filename)
+    collect_licenses(payload)
+    files = verify_payload(payload)
+    portable = checked_child(dist / f"{NAME}-{VERSION}-windows-x64-portable.zip")
+    with zipfile.ZipFile(portable, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for source in files:
+            archive.write(source, arcname=Path(NAME) / source.relative_to(payload))
+    artifacts = [portable]
+    if compiler:
+        manifest = checked_child(work / "uninstall-files.nsh")
+        prepare_uninstall_manifest(payload, manifest)
+        installer = checked_child(dist / f"{NAME}-{VERSION}-windows-x64-setup.exe")
+        run([
+            str(compiler), "/V3", "/INPUTCHARSET", "UTF8", f"/DVERSION={VERSION}", f"/DPAYLOAD={payload}",
+            f"/DOUTFILE={installer}", f"/DUNINSTALL_MANIFEST={manifest}", str(ROOT / "installer.nsi"),
+        ])
+        if not installer.is_file():
+            raise RuntimeError("NSIS did not produce an installer.")
+        artifacts.append(installer)
+    sums = []
+    for artifact in sorted(artifacts):
+        with artifact.open("rb") as stream:
+            sums.append(f"{hashlib.file_digest(stream, 'sha256').hexdigest()}  {artifact.name}")
+    (dist / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="ascii")
+    print("\nRelease artifacts:")
+    for artifact in artifacts + [dist / "SHA256SUMS.txt"]:
+        print(artifact)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, subprocess.CalledProcessError, OSError) as error:
+        print(f"Build failed: {error}", file=sys.stderr)
+        raise SystemExit(1)
